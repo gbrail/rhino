@@ -88,6 +88,13 @@ public class Test262SuiteTest {
     private static final String testHarnessDir;
     private static final String testProperties;
 
+    // Harness files that Rhino cannot load as-is, mapped to local copies it can.
+    // Keys are the names used in a test's "includes" metadata.
+    static final Map<String, String> HARNESS_OVERRIDES =
+            Map.of(
+                    "atomicsHelper.js",
+                    TestSource.resolve("testsrc/test262-harness-overrides/atomicsHelper.js"));
+
     private static final boolean normalEnabled;
     private static final boolean debugEnabled;
 
@@ -342,8 +349,20 @@ public class Test262SuiteTest {
         }
     }
 
+    /**
+     * Resolve a harness file name from a test's "includes" metadata to the path of the script to
+     * actually load, substituting a local override when one exists. Visible for testing.
+     */
+    static String resolveHarnessPath(String harnessFile) {
+        return HARNESS_OVERRIDES.getOrDefault(harnessFile, testHarnessDir + '/' + harnessFile);
+    }
+
     private TopLevel buildScope(Context cx, Test262Case testCase, TestMode mode) {
         TopLevel scope = cx.initSafeStandardObjects(new TopLevel());
+
+        // Harness scripts may reference $262 while loading, so install it first.
+        $262 proto = $262.init(cx, scope);
+        $262.install(scope, proto);
 
         for (String harnessFile : testCase.harnessFiles) {
             String harnessKey = harnessFile + '-' + mode.keyPart();
@@ -351,7 +370,7 @@ public class Test262SuiteTest {
                     HARNESS_SCRIPT_CACHE.computeIfAbsent(
                             harnessKey,
                             k -> {
-                                String harnessPath = testHarnessDir + '/' + harnessFile;
+                                String harnessPath = resolveHarnessPath(harnessFile);
                                 try (Reader reader = new FileReader(harnessPath)) {
                                     String script = Kit.readReader(reader);
 
@@ -364,8 +383,6 @@ public class Test262SuiteTest {
             harnessScript.exec(cx, scope, scope.getGlobalThis());
         }
 
-        $262 proto = $262.init(cx, scope);
-        $262.install(scope, proto);
         return scope;
     }
 
@@ -475,6 +492,26 @@ public class Test262SuiteTest {
         }
     }
 
+    /**
+     * Deterministic order for test files: alphabetically, with files in subdirectories coming
+     * before files in their parent. Keeps the (re)generated test262.properties output stable and
+     * the shard-to-file assignment reproducible. Visible for testing.
+     */
+    static int compareTestFiles(File f1, File f2) {
+        // return -1: before, 0: equal, 1: after
+        String p1 = f1.getParent();
+        String p2 = f2.getParent();
+
+        // making sure files come after subdirectories
+        if (!p1.equals(p2) && (p1.startsWith(p2) || p2.startsWith(p1))) {
+            return p1.startsWith(p2) ? -1 : 1;
+        }
+
+        return f1.toString()
+                .replaceFirst("\\.js$", "")
+                .compareToIgnoreCase(f2.toString().replaceFirst("\\.js$", ""));
+    }
+
     private static void addTestFiles(List<File> testFiles, Map<File, String> filesExpectedToFail)
             throws IOException {
         List<File> topLevelFolderContents = new LinkedList<File>();
@@ -543,28 +580,10 @@ public class Test262SuiteTest {
                                 file);
                     }
 
-                    if (updateTest262Properties) {
-                        // Make sure files are always sorted the same way, alphabetically, with
-                        // subdirectories first
-                        // as to make sure that the output is stable when (re)generating the
-                        // test262.properties file
-                        topLevelFolderContents.sort(
-                                (f1, f2) -> { // return -1: before, 0: equal, 1: after
-                                    String p1 = f1.getParent();
-                                    String p2 = f2.getParent();
-
-                                    // making sure files come after subdirectories
-                                    if (!p1.equals(p2)
-                                            && (p1.startsWith(p2) || p2.startsWith(p1))) {
-                                        return p1.startsWith(p2) ? -1 : 1;
-                                    }
-
-                                    return f1.toString()
-                                            .replaceFirst("\\.js$", "")
-                                            .compareToIgnoreCase(
-                                                    f2.toString().replaceFirst("\\.js$", ""));
-                                });
-                    }
+                    // Always sort, not just when regenerating the properties file: the file
+                    // order determines which shard runs which tests, so it must be stable
+                    // across runs and machines.
+                    topLevelFolderContents.sort(Test262SuiteTest::compareTestFiles);
 
                     if (excludeTopLevelFolder) {
                         // Adding just the folder itself, needed when regenerating the .properties

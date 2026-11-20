@@ -19,6 +19,12 @@ After doing so, the `./gradlew test` command will also execute all tests that ar
 As Rhino isn't 100% compliant with the latest ECMAScript standard, there is a mechanism to define which tests to run/skip,
 through the [test262.properties](test262.properties) file, the format of which is discussed in the [test262.properties format](#test262.properties-format) section
 
+Because `test262` is an unmodified submodule, harness files it contains cannot be edited in place. When a harness file
+uses syntax Rhino does not support, a local replacement is kept in
+[testsrc/test262-harness-overrides](testsrc/test262-harness-overrides) and loaded instead; the mapping lives in
+`Test262SuiteTest.HARNESS_OVERRIDES`. Currently this covers `atomicsHelper.js`, whose `safeBroadcastAsync` is written
+with explicit Promise chaining rather than async/await.
+
 ## Running a specific TestSuite
 ```
 ./gradlew test --tests org.mozilla.javascript.tests.Test262SuiteTest

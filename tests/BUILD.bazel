@@ -48,6 +48,14 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+# Local replacements for test262 harness files that use syntax Rhino does not
+# support; see Test262SuiteTest.HARNESS_OVERRIDES.
+filegroup(
+    name = "test262_harness_overrides",
+    srcs = glob(["testsrc/test262-harness-overrides/**"]),
+    visibility = ["//visibility:public"],
+)
+
 # Because the legacy test code here wasn't designed with Bazel in mind,
 # this rule picks up any test classes required by other tests that end in
 # "Test.java", plus a few other files, so that the java_test_suite rule
@@ -182,7 +190,10 @@ test_suite(
         # "small" will result in build timeouts on GitHub Actions runners
         size = "medium",
         srcs = ["src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java"],
-        data = ["testsrc/test262.properties"] + glob(["test262/**"]),
+        data = [
+            "testsrc/test262.properties",
+            ":test262_harness_overrides",
+        ] + glob(["test262/**"]),
         jvm_flags = [
             "-Xmx1g",
         ],
@@ -212,7 +223,10 @@ test_suite(
         # "small" will result in build timeouts on GitHub Actions runners
         size = "medium",
         srcs = ["src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java"],
-        data = ["testsrc/test262.properties"] + glob(["test262/**"]),
+        data = [
+            "testsrc/test262.properties",
+            ":test262_harness_overrides",
+        ] + glob(["test262/**"]),
         jvm_flags = [
             "-Xmx1g",
             "-DvalidateTest262properties=true",
@@ -262,7 +276,10 @@ java_junit5_test(
         "src/test/java/org/mozilla/javascript/tests/RunTest262PathsTest.java",
         "src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java",
     ],
-    data = ["testsrc/test262.properties"] + glob(["test262/**"]),
+    data = [
+        "testsrc/test262.properties",
+        ":test262_harness_overrides",
+    ] + glob(["test262/**"]),
     test_class = "org.mozilla.javascript.tests.RunTest262PathsTest",
     deps = [
         ":rhino-tests-lib",
@@ -303,7 +320,10 @@ java_binary(
         "src/test/java/org/mozilla/javascript/tests/RunTest262.java",
         "src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java",
     ],
-    data = ["testsrc/test262.properties"] + glob(["test262/**"]),
+    data = [
+        "testsrc/test262.properties",
+        ":test262_harness_overrides",
+    ] + glob(["test262/**"]),
     jvm_flags = [
         "-Xmx1g",
     ],
@@ -328,7 +348,10 @@ java_junit5_test(
         "src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java",
         "src/test/java/org/mozilla/javascript/tests/Test262UnexpectedlyPassingTest.java",
     ],
-    data = ["testsrc/test262.properties"] + glob(["test262/**"]),
+    data = [
+        "testsrc/test262.properties",
+        ":test262_harness_overrides",
+    ] + glob(["test262/**"]),
     jvm_flags = [
         "-Xmx1g",
     ],

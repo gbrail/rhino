@@ -420,14 +420,18 @@ public class RunTest262 {
             Context cx, Test262SuiteTest.Test262Case testCase, Test262SuiteTest.TestMode mode) {
         TopLevel scope = cx.initSafeStandardObjects(new TopLevel());
 
-        String harnessDir = TestSource.resolveDirectory("test262/harness/assert.js");
+        // Harness scripts may reference $262 while loading, so install it first.
+        Test262SuiteTest.$262 proto = Test262SuiteTest.$262.init(cx, scope);
+        Test262SuiteTest.$262.install(scope, proto);
+
         for (String harnessFile : testCase.harnessFiles()) {
             String harnessKey = harnessFile + '-' + mode.keyPart();
             Script harnessScript =
                     Test262SuiteTest.HARNESS_SCRIPT_CACHE.computeIfAbsent(
                             harnessKey,
                             k -> {
-                                String harnessPath = harnessDir + '/' + harnessFile;
+                                String harnessPath =
+                                        Test262SuiteTest.resolveHarnessPath(harnessFile);
                                 try (Reader reader = new FileReader(harnessPath)) {
                                     String script = Kit.readReader(reader);
                                     return cx.compileString(script, harnessPath, 1, null);
@@ -439,8 +443,6 @@ public class RunTest262 {
             harnessScript.exec(cx, scope, scope.getGlobalThis());
         }
 
-        Test262SuiteTest.$262 proto = Test262SuiteTest.$262.init(cx, scope);
-        Test262SuiteTest.$262.install(scope, proto);
         return scope;
     }
 
