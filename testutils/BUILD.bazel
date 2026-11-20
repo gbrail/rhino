@@ -15,6 +15,20 @@ java_library(
 )
 
 java_junit5_test(
+    name = "TestSourceBazelLookupTest",
+    size = "small",
+    # Scoped to src/test/java so that Gradle build outputs are not picked up
+    srcs = glob(["src/test/java/**/TestSourceBazelLookupTest.java"]),
+    javacopts = TEST_OPTS,
+    tags = ["no-agent"],
+    test_class = "org.mozilla.javascript.testutils.TestSourceBazelLookupTest",
+    deps = [
+        ":testutils",
+        "@maven//:org_junit_jupiter_junit_jupiter_api",
+    ] + JUNIT5_DEPS,
+)
+
+java_junit5_test(
     name = "TestSourceTest",
     size = "small",
     srcs = glob(["**/TestSourceTest.java"]),

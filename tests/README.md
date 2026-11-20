@@ -24,6 +24,48 @@ through the [test262.properties](test262.properties) file, the format of which i
 ./gradlew test --tests org.mozilla.javascript.tests.Test262SuiteTest
 ```
 
+## Running a single test
+Two development tools run individual tests without executing the whole suite. Each can be
+invoked through `bazel run` via its shell script (the first invocation builds the target, later
+ones start quickly) or as a Gradle task:
+```
+./gradlew :tests:runTest262 --args="<test-file> [options]"
+./gradlew :tests:runJstest --args="<test-file> [options]"
+```
+
+### A single test262 test
+Use `run_test262` to diagnose an individual test262 failure:
+```
+./tests/run_test262.sh built-ins/Array/from/calling-from-valid-1-noStrict.js
+```
+The path may be relative to the test262 `test` directory (as in `test262.properties`), relative
+to the current directory, or absolute. The tool runs the test exactly the way `Test262SuiteTest`
+does (interpreted and compiled, strict and non-strict, subject to the test's flags) and reports
+whether the test is expected to fail according to `test262.properties`. See `--help` for options
+(`--mode`, `--strict`, `--non-strict`, `--force`, `-v`). Under the hood the shell script runs
+`bazel run //tests:run_test262`; the Gradle task runs the same `RunTest262` main class and also
+honors `-Dtest262properties` to point at an alternative properties file.
+
+### A single jstests script
+Use `run_jstest` to run any test from the `testsrc/jstests` hierarchy:
+```
+./tests/run_jstest.sh es7-array-includes.js
+./tests/run_jstest.sh es2023/array-toSorted.js
+```
+The path may be relative to the jstests directory, relative to the current directory, or
+absolute. The tool runs the script the same way `ScriptTestsBase` does: in a `Global` scope so
+that `load()` works, in both interpreted and compiled mode, expecting the script to evaluate to
+`"success"`. The language version is taken from the `@LanguageVersion` annotation of the
+`@RhinoTest` class that drives the file (1.8 if that class has no annotation, ES6 if no class
+references the file at all), overridable with `--version`.
+Note that scripts driven by custom Java classes (rather than `ScriptTestsBase`) may need setup
+that only those classes provide. See `--help` for options (`--mode`, `--version`, `-v`).
+Under the hood the shell script runs `bazel run //tests:run_jstest`; the Gradle task runs the
+same `RunJsTest` main class.
+
+Both tools exit 0 when all executed variants pass, 1 when at least one fails, and 2 on usage
+or setup errors; run as Gradle tasks, any non-zero exit fails the build.
+
 ## test262.properties format
 The [test262.properties](test262.properties) file is used to specify which tests from the official ECMAScript Test Suite to include/exclude,
 so that the test suite can pass even though Rhino is not yet 100% standards compliant
@@ -35,9 +77,9 @@ The [test262.properties](test262.properties) file:
 **Basics**
 ```
 built-ins/Array <- include all the tests in the test262/built-ins/Array folder
-    from/calling-from-valid-1-noStrict.js <- but expect that this tests fails
+    length/define-own-prop-length-coercion-order-set.js <- but expect that this test fails
 ```
-If `built-ins/Array/from/calling-from-valid-1-noStrict.js` indeed fails, it wont fail the test suite. If it passes, this will be logged while running the test suite
+If `built-ins/Array/length/define-own-prop-length-coercion-order-set.js` indeed fails, it wont fail the test suite. If it passes, this will be logged while running the test suite
 
 **Skipping entire folders**
 ```

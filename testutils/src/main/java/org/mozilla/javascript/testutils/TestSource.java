@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -49,6 +50,31 @@ public class TestSource {
      */
     public static String getPrefix() {
         return SELF.resolver.getPrefix();
+    }
+
+    /**
+     * Look up a path in a parsed runfiles manifest. Tries the workspace-qualified keys first, then
+     * falls back to the keys without the leading workspace segment, so that lookups work when
+     * TEST_WORKSPACE is not set (e.g. under {@code bazel run}). Returns null if the path is not
+     * found. Visible for testing.
+     */
+    static String lookup(
+            Map<String, String> manifest,
+            Map<String, String> manifestWithoutWorkspace,
+            String workspace,
+            String path) {
+        // Handle cases where the test directory might be in other places
+        String p = manifest.get(workspace + '/' + path);
+        if (p == null) {
+            p = manifest.get(workspace + "/tests/" + path);
+        }
+        if (p == null) {
+            p = manifestWithoutWorkspace.get(path);
+        }
+        if (p == null) {
+            p = manifestWithoutWorkspace.get("tests/" + path);
+        }
+        return p;
     }
 
     private abstract static class Resolver {
@@ -97,6 +123,7 @@ public class TestSource {
         private static final Pattern WS = Pattern.compile("\\s");
 
         private final HashMap<String, String> manifest = new HashMap<>();
+        private final HashMap<String, String> manifestWithoutWorkspace = new HashMap<>();
         private final String workspace;
 
         static boolean isBazel() {
@@ -117,6 +144,12 @@ public class TestSource {
                     String[] parts = WS.split(line, 2);
                     if (parts.length == 2) {
                         manifest.put(parts[0], parts[1]);
+                        // Also index by the path without the leading workspace segment, so
+                        // that lookups work when TEST_WORKSPACE is not set (e.g. `bazel run`).
+                        int slash = parts[0].indexOf('/');
+                        if (slash >= 0) {
+                            manifestWithoutWorkspace.put(parts[0].substring(slash + 1), parts[1]);
+                        }
                     }
                 }
             } catch (IOException e) {
@@ -126,11 +159,7 @@ public class TestSource {
 
         @Override
         String resolve(String path) {
-            // Handle cases where the test directory might be in other places
-            String p = manifest.get(workspace + '/' + path);
-            if (p == null) {
-                p = manifest.get(workspace + "/tests/" + path);
-            }
+            String p = lookup(manifest, manifestWithoutWorkspace, workspace, path);
             if (p == null) {
                 throw new AssertionError("Can't find test file " + path);
             }

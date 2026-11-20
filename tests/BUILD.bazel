@@ -1,5 +1,5 @@
 load("@contrib_rules_jvm//java:defs.bzl", "JUNIT5_DEPS", "java_junit5_test", "java_test_suite")
-load("@rules_java//java:defs.bzl", "java_library")
+load("@rules_java//java:defs.bzl", "java_binary", "java_library")
 load("//bazel:errorprone.bzl", "TEST_OPTS")
 load("//bazel:sharded_test.bzl", "sharded_parameterized_test")
 
@@ -86,6 +86,11 @@ java_test_suite(
         ["src/test/java/**/*.java"],
         exclude = [
             "src/test/java/org/mozilla/javascript/tests/MozillaSuiteTest.java",
+            # Standalone development tools (see the targets below); kept out of the shared lib
+            "src/test/java/org/mozilla/javascript/tests/RunJsTest.java",
+            "src/test/java/org/mozilla/javascript/tests/RunJsTestParsingTest.java",
+            "src/test/java/org/mozilla/javascript/tests/RunTest262.java",
+            "src/test/java/org/mozilla/javascript/tests/RunTest262PathsTest.java",
             "src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java",
             "src/test/java/org/mozilla/javascript/tests/Test262UnexpectedlyPassingTest.java",
             "src/test/java/org/mozilla/javascript/sourcemap/SourceMapSpecSuiteTest.java",
@@ -225,6 +230,93 @@ test_suite(
             "@maven//:org_yaml_snakeyaml",
         ] + JUNIT5_DEPS,
     ),
+)
+
+# The data attributes make jstestsDir() resolvable and let discoverDriver() find
+# the @RhinoTest classes, mirroring the run_jstest binary below.
+java_junit5_test(
+    name = "RunJsTestParsingTest",
+    size = "small",
+    srcs = [
+        "src/test/java/org/mozilla/javascript/tests/RunJsTest.java",
+        "src/test/java/org/mozilla/javascript/tests/RunJsTestParsingTest.java",
+    ],
+    data = [":unit_testsrc"] + glob(["src/test/java/**/*.java"]),
+    test_class = "org.mozilla.javascript.tests.RunJsTestParsingTest",
+    deps = [
+        ":rhino-tests-lib",
+        "//rhino",
+        "//rhino-tools",
+        "//testutils",
+        "@maven//:org_junit_jupiter_junit_jupiter_api",
+    ] + JUNIT5_DEPS,
+)
+
+# Needs its own target (and thus exclusion from rhino-tests above) because
+# loading RunTest262 requires the test262 tree in the runfiles.
+java_junit5_test(
+    name = "RunTest262PathsTest",
+    size = "small",
+    srcs = [
+        "src/test/java/org/mozilla/javascript/tests/RunTest262.java",
+        "src/test/java/org/mozilla/javascript/tests/RunTest262PathsTest.java",
+        "src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java",
+    ],
+    data = ["testsrc/test262.properties"] + glob(["test262/**"]),
+    test_class = "org.mozilla.javascript.tests.RunTest262PathsTest",
+    deps = [
+        ":rhino-tests-lib",
+        "//rhino",
+        "//rhino-tools",
+        "//testutils",
+        "@maven//:org_junit_jupiter_junit_jupiter_api",
+        "@maven//:org_junit_jupiter_junit_jupiter_params",
+        "@maven//:org_yaml_snakeyaml",
+    ] + JUNIT5_DEPS,
+)
+
+# Development tool for running individual tests from the jstests hierarchy: executes a
+# single file the same way ScriptTestsBase does. Invoked via tests/run_jstest.sh.
+# The Java test sources are included as data so the tool can discover each file's
+# @RhinoTest driver class and @LanguageVersion annotation.
+java_binary(
+    name = "run_jstest",
+    srcs = ["src/test/java/org/mozilla/javascript/tests/RunJsTest.java"],
+    data = [":unit_testsrc"] + glob(["src/test/java/**/*.java"]),
+    jvm_flags = [
+        "-Xmx1g",
+    ],
+    main_class = "org.mozilla.javascript.tests.RunJsTest",
+    deps = [
+        ":rhino-tests-lib",
+        "//rhino",
+        "//rhino-tools",
+        "//testutils",
+    ],
+)
+
+# Development tool for diagnosing individual test262 failures: runs a single
+# test file the same way Test262SuiteTest does. Invoked via tests/run_test262.sh.
+java_binary(
+    name = "run_test262",
+    srcs = [
+        "src/test/java/org/mozilla/javascript/tests/RunTest262.java",
+        "src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java",
+    ],
+    data = ["testsrc/test262.properties"] + glob(["test262/**"]),
+    jvm_flags = [
+        "-Xmx1g",
+    ],
+    main_class = "org.mozilla.javascript.tests.RunTest262",
+    deps = [
+        ":rhino-tests-lib",
+        "//rhino",
+        "//rhino-tools",
+        "//testutils",
+        "@maven//:org_junit_jupiter_junit_jupiter_api",
+        "@maven//:org_junit_jupiter_junit_jupiter_params",
+        "@maven//:org_yaml_snakeyaml",
+    ],
 )
 
 # Needs its own target (and thus exclusion from rhino-tests above) because

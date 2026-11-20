@@ -789,6 +789,32 @@ public class Test262SuiteTest {
             return expectedError != null;
         }
 
+        // Accessors for use by RunTest262
+
+        String source() {
+            return source;
+        }
+
+        Set<String> flags() {
+            return flags;
+        }
+
+        Set<String> features() {
+            return features;
+        }
+
+        List<String> harnessFiles() {
+            return harnessFiles;
+        }
+
+        String expectedError() {
+            return expectedError;
+        }
+
+        boolean hasEarlyError() {
+            return hasEarlyError;
+        }
+
         @SuppressWarnings("unchecked")
         static Test262Case fromSource(File testFile) throws IOException {
             String testSource =

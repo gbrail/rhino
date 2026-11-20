@@ -110,6 +110,23 @@ tasks.register('integrationTest', Test) {
 
 check.dependsOn integrationTest
 
+// Run a single jstests script the same way ScriptTestsBase does it:
+// ./gradlew :tests:runJstest --args="es7-array-includes.js"
+tasks.register('runJstest', JavaExec) {
+    mainClass = 'org.mozilla.javascript.tests.RunJsTest'
+    classpath = sourceSets.test.runtimeClasspath
+}
+
+// Run a single test262 file the same way Test262SuiteTest does it:
+// ./gradlew :tests:runTest262 --args="built-ins/Array/from/calling-from-valid-1-noStrict.js"
+tasks.register('runTest262', JavaExec) {
+    mainClass = 'org.mozilla.javascript.tests.RunTest262'
+    classpath = sourceSets.test.runtimeClasspath
+    if (System.getProperty('test262properties') != null) {
+        systemProperty 'test262properties', System.getProperty('test262properties')
+    }
+}
+
 test {
     maxHeapSize = "1g"
     // Many tests do not clean up contexts properly. This makes the tests much
