@@ -695,20 +695,19 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
                 cx = Context.getContext();
             }
             v = fun.call(cx, fun.getDeclarationScope(), object, ScriptRuntime.emptyArgs);
-            if (v != null) {
-                if (!(v instanceof Scriptable)) {
-                    return v;
-                }
-                if (typeHint == ScriptRuntime.ScriptableClass
-                        || typeHint == ScriptRuntime.FunctionClass) {
-                    return v;
-                }
-                if (tryToString && v instanceof Wrapper) {
-                    // Let a wrapped java.lang.String pass for a primitive
-                    // string.
-                    Object u = ((Wrapper) v).unwrap();
-                    if (u instanceof String) return u;
-                }
+            // null and other non-object values are valid primitive results
+            if (v == null || !(v instanceof Scriptable)) {
+                return v;
+            }
+            if (typeHint == ScriptRuntime.ScriptableClass
+                    || typeHint == ScriptRuntime.FunctionClass) {
+                return v;
+            }
+            if (tryToString && v instanceof Wrapper) {
+                // Let a wrapped java.lang.String pass for a primitive
+                // string.
+                Object u = ((Wrapper) v).unwrap();
+                if (u instanceof String) return u;
             }
         }
         // fall through to error
@@ -2535,10 +2534,28 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
     }
 
     public static void redefineProperty(Context cx, VarScope obj, String name, boolean isConst) {
-        VarScope base = getBase(obj, name);
-        if (base == null) return;
-        if (base.isConst(cx, name)) throw ScriptRuntime.typeErrorById("msg.const.redecl", name);
+        // Only bindings owned by the scope itself conflict with a new declaration; properties
+        // inherited through the prototype chain (e.g. Object.prototype.valueOf as seen from the
+        // global object) do not.
+        if (!hasOwnBinding(obj, name)) return;
+        if (obj.isConst(cx, name)) throw ScriptRuntime.typeErrorById("msg.const.redecl", name);
         if (isConst) throw ScriptRuntime.typeErrorById("msg.var.redecl", name);
+    }
+
+    /**
+     * Whether the scope itself owns a binding for the given name. For top-level scopes, global var
+     * and function declarations live on the global object, so that is checked as well.
+     */
+    private static boolean hasOwnBinding(VarScope scope, String name) {
+        if (scope instanceof SlotMapOwner<?> owner && owner.getMap().query(name, 0) != null) {
+            return true;
+        }
+        if (scope instanceof TopLevel topLevel) {
+            Object globalThis = topLevel.getGlobalThis();
+            return globalThis instanceof SlotMapOwner<?> owner
+                    && owner.getMap().query(name, 0) != null;
+        }
+        return false;
     }
 
     /**

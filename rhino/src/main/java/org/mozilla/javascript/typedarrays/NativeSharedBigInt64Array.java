@@ -21,8 +21,6 @@ public class NativeSharedBigInt64Array extends NativeBigInt64Array implements Wa
 
     private final VarHandle accessor;
 
-    private transient volatile Waiters waiters = null;
-
     public NativeSharedBigInt64Array(NativeArrayBuffer ab, int off, int len) {
         super(ab, off, len);
         if (ab.buffer.order() == ByteOrder.BIG_ENDIAN) {
@@ -174,19 +172,8 @@ public class NativeSharedBigInt64Array extends NativeBigInt64Array implements Wa
         return getWaiters().notify(index, count);
     }
 
-    // Use double-checked locking, correct because waiters is volatile
     private Waiters getWaiters() {
-        var w = waiters;
-        if (w == null) {
-            synchronized (this) {
-                w = waiters;
-                if (w == null) {
-                    w = new Waiters();
-                    waiters = w;
-                }
-            }
-        }
-        return w;
+        return arrayBuffer.getWaiters();
     }
 
     private long readCurrent(int index) {

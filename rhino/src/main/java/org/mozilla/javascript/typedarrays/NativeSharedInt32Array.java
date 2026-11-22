@@ -23,8 +23,6 @@ public class NativeSharedInt32Array extends NativeInt32Array implements WaitSupp
 
     private final VarHandle accessor;
 
-    private transient volatile Waiters waiters = null;
-
     public NativeSharedInt32Array(NativeArrayBuffer ab, int off, int len) {
         super(ab, off, len);
         if (ab.buffer.order() == ByteOrder.BIG_ENDIAN) {
@@ -158,19 +156,8 @@ public class NativeSharedInt32Array extends NativeInt32Array implements WaitSupp
         return getWaiters().notify(index, count);
     }
 
-    // Use double-checked locking, correct because waiters is volatile
     private Waiters getWaiters() {
-        var w = waiters;
-        if (w == null) {
-            synchronized (this) {
-                w = waiters;
-                if (w == null) {
-                    w = new Waiters();
-                    waiters = w;
-                }
-            }
-        }
-        return w;
+        return arrayBuffer.getWaiters();
     }
 
     private int readCurrent(int index) {

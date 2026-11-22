@@ -144,6 +144,24 @@ public class NativeArrayBuffer extends ScriptableObject {
     private int maxByteLength = -1;
     private final boolean shared;
 
+    // Atomics.wait / Atomics.notify waiter list. Per spec it belongs to the buffer rather than
+    // any particular view, so that views created in other realms can wake each other's waiters.
+    private transient volatile Waiters waiters;
+
+    Waiters getWaiters() {
+        var w = waiters;
+        if (w == null) {
+            synchronized (this) {
+                w = waiters;
+                if (w == null) {
+                    w = new Waiters();
+                    waiters = w;
+                }
+            }
+        }
+        return w;
+    }
+
     @Override
     public String getClassName() {
         return shared ? SHARED_CLASS_NAME : ARRAY_CLASS_NAME;

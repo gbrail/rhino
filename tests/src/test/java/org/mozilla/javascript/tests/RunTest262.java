@@ -365,8 +365,9 @@ public class RunTest262 {
             mode.setup(cx);
 
             boolean failedEarly = false;
+            TopLevel scope = null;
             try {
-                TopLevel scope = buildScope(cx, testCase, mode);
+                scope = buildScope(cx, testCase, mode);
                 String str = testCase.source();
                 int line = 1;
                 if (useStrict) {
@@ -412,6 +413,19 @@ public class RunTest262 {
                 return VariantResult.pass();
             } catch (RuntimeException | AssertionError ex) {
                 return VariantResult.fail(describe(ex, verbose));
+            } finally {
+                shutdownAgents(scope);
+            }
+        }
+    }
+
+    /** Terminates any agent threads left running by a test case. */
+    private static void shutdownAgents(TopLevel scope) {
+        if (scope != null && scope.has("$262", scope)) {
+            Object d262 = scope.get("$262", scope);
+            if (d262 instanceof Test262SuiteTest.$262 d
+                    && d.agent instanceof Test262SuiteTest.AgentHost host) {
+                host.shutdown();
             }
         }
     }
@@ -422,7 +436,8 @@ public class RunTest262 {
 
         // Harness scripts may reference $262 while loading, so install it first.
         Test262SuiteTest.$262 proto = Test262SuiteTest.$262.init(cx, scope);
-        Test262SuiteTest.$262.install(scope, proto);
+        Test262SuiteTest.$262 d262 = Test262SuiteTest.$262.install(scope, proto);
+        d262.agent = new Test262SuiteTest.AgentHost(scope);
 
         for (String harnessFile : testCase.harnessFiles()) {
             String harnessKey = harnessFile + '-' + mode.keyPart();

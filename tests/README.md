@@ -25,6 +25,10 @@ uses syntax Rhino does not support, a local replacement is kept in
 `Test262SuiteTest.HARNESS_OVERRIDES`. Currently this covers `atomicsHelper.js`, whose `safeBroadcastAsync` is written
 with explicit Promise chaining rather than async/await.
 
+The suite also implements the `$262.agent` host API (`Test262SuiteTest.AgentHost`): each agent runs its script on a
+dedicated thread with its own realm, coordinating with the test through broadcast `SharedArrayBuffer`s and string
+reports. This lets agent-based concurrency tests (e.g. the Atomics wait/notify tests) run.
+
 ## Running a specific TestSuite
 ```
 ./gradlew test --tests org.mozilla.javascript.tests.Test262SuiteTest

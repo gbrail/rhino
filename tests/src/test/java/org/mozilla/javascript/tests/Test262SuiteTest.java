@@ -28,9 +28,15 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Queue;
 import java.util.Scanner;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -43,6 +49,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mozilla.javascript.Callable;
 import org.mozilla.javascript.Context;
 import org.mozilla.javascript.Context.EvaluationMethod;
 import org.mozilla.javascript.EvaluatorException;
@@ -276,6 +283,10 @@ public class Test262SuiteTest {
             super();
         }
 
+        // The $262.agent object for this realm, installed by the suite; null in realms that do
+        // not support agents (e.g. sub-realms created via $262.createRealm).
+        Object agent;
+
         $262(VarScope scope, Scriptable prototype) {
             super(scope, prototype);
         }
@@ -340,7 +351,11 @@ public class Test262SuiteTest {
         }
 
         public static Object getAgent(Scriptable scriptable) {
-            throw new UnsupportedOperationException("$262.agent property not yet implemented");
+            Object agent = ((Test262SuiteTest.$262) scriptable).agent;
+            if (agent == null) {
+                throw new UnsupportedOperationException("$262.agent property not available here");
+            }
+            return agent;
         }
 
         @Override
@@ -357,12 +372,215 @@ public class Test262SuiteTest {
         return HARNESS_OVERRIDES.getOrDefault(harnessFile, testHarnessDir + '/' + harnessFile);
     }
 
+    /**
+     * Implementation of the test262 {@code $262.agent} host API (see test262/INTERPRETING.md). Each
+     * agent runs its script on a dedicated thread with its own realm; agents coordinate with the
+     * parent through SharedArrayBuffers delivered by {@code broadcast} and a queue of string
+     * reports.
+     */
+    public static class AgentHost extends ScriptableObject {
+        private final List<Record> agents = new CopyOnWriteArrayList<>();
+        private final Queue<String> reports = new ConcurrentLinkedQueue<>();
+
+        AgentHost(VarScope scope) {
+            super(scope, null);
+            setPrototype(getObjectPrototype(scope));
+            defineProperty(scope, "start", 1, this::js_start);
+            defineProperty(scope, "broadcast", 1, this::js_broadcast);
+            defineProperty(scope, "getReport", 0, this::js_getReport);
+            defineProperty(scope, "sleep", 1, this::js_sleep);
+            defineProperty(scope, "monotonicNow", 0, this::js_monotonicNow);
+        }
+
+        @Override
+        public String getClassName() {
+            return "__262__.agent";
+        }
+
+        private Object js_start(Context cx, VarScope scope, Object thisObj, Object[] args) {
+            Record record = new Record(this, Context.toString(args[0]));
+            agents.add(record);
+            record.start();
+            await(record.started);
+            return Undefined.instance;
+        }
+
+        private Object js_broadcast(Context cx, VarScope scope, Object thisObj, Object[] args) {
+            Object sab = args.length > 0 ? args[0] : Undefined.instance;
+            Object value = args.length > 1 ? args[1] : Undefined.instance;
+            Broadcast broadcast = new Broadcast(sab, value, new CountDownLatch(agents.size()));
+            for (Record record : agents) {
+                record.inbox.offer(broadcast);
+            }
+            await(broadcast.ack);
+            return Undefined.instance;
+        }
+
+        private Object js_getReport(Context cx, VarScope scope, Object thisObj, Object[] args) {
+            return reports.poll();
+        }
+
+        private Object js_sleep(Context cx, VarScope scope, Object thisObj, Object[] args) {
+            sleepMs(args.length > 0 ? args[0] : Undefined.instance);
+            return Undefined.instance;
+        }
+
+        private Object js_monotonicNow(Context cx, VarScope scope, Object thisObj, Object[] args) {
+            return System.nanoTime() / 1_000_000.0;
+        }
+
+        static void sleepMs(Object ms) {
+            try {
+                Thread.sleep((long) Math.max(0, ScriptRuntime.toNumber(ms)));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        private static void await(CountDownLatch latch) {
+            try {
+                latch.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException(e);
+            }
+        }
+
+        /** Interrupts and joins any agents still running. Called when the test case finishes. */
+        void shutdown() {
+            for (Record record : agents) {
+                if (record.thread != null) {
+                    record.thread.interrupt();
+                    try {
+                        record.thread.join(500);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+            agents.clear();
+        }
+
+        record Broadcast(Object sab, Object value, CountDownLatch ack) {}
+
+        /** A single concurrent agent: one thread, one realm, one broadcast inbox. */
+        static final class Record {
+            private final AgentHost host;
+            private final String code;
+            private final CountDownLatch started = new CountDownLatch(1);
+            final BlockingQueue<Broadcast> inbox = new LinkedBlockingQueue<>();
+            private volatile Side side;
+            private volatile Thread thread;
+
+            Record(AgentHost host, String code) {
+                this.host = host;
+                this.code = code;
+            }
+
+            void start() {
+                thread = new Thread(this::run, "test262-agent");
+                thread.setDaemon(true);
+                thread.start();
+            }
+
+            private void run() {
+                try (Context cx = Context.enter()) {
+                    cx.setLanguageVersion(Context.VERSION_ECMASCRIPT);
+                    TopLevel scope = cx.initSafeStandardObjects(new TopLevel());
+                    installStaJs(cx, scope);
+                    $262 d262 = $262.install(scope, $262.init(cx, scope));
+                    side = new Side(this, scope);
+                    d262.agent = side;
+                    started.countDown();
+                    cx.evaluateString(scope, code, "<test262-agent>", 1, null);
+                } catch (Throwable t) {
+                    // Surface agent-side failures to the parent so tests fail instead of hanging.
+                    host.reports.offer("Agent error: " + t);
+                } finally {
+                    // Unblocks Host.js_start if realm setup failed before the countDown above.
+                    started.countDown();
+                }
+            }
+
+            // Agent scripts may reference Test262Error, which sta.js defines.
+            private void installStaJs(Context cx, TopLevel scope) throws IOException {
+                String path = resolveHarnessPath("sta.js");
+                try (Reader reader = new FileReader(path)) {
+                    cx.evaluateString(scope, Kit.readReader(reader), path, 1, null);
+                }
+            }
+        }
+
+        /** The agent-side object installed as {@code $262.agent} inside an agent realm. */
+        static final class Side extends ScriptableObject {
+            private final Record record;
+            private final TopLevel scope;
+
+            Side(Record record, TopLevel scope) {
+                super(scope, null);
+                this.record = record;
+                this.scope = scope;
+                setPrototype(getObjectPrototype(scope));
+                defineProperty(scope, "receiveBroadcast", 1, this::js_receiveBroadcast);
+                defineProperty(scope, "report", 1, this::js_report);
+                defineProperty(scope, "sleep", 1, this::js_sleep);
+                defineProperty(scope, "leaving", 0, this::js_leaving);
+                defineProperty(scope, "monotonicNow", 0, this::js_monotonicNow);
+            }
+
+            @Override
+            public String getClassName() {
+                return "__262__.agent";
+            }
+
+            private Object js_receiveBroadcast(
+                    Context cx, VarScope scope, Object thisObj, Object[] args) {
+                Broadcast b;
+                try {
+                    b = record.inbox.take();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(e);
+                }
+                b.ack().countDown();
+                Object fn = args.length > 0 ? args[0] : Undefined.instance;
+                if (!(fn instanceof Callable c)) {
+                    throw ScriptRuntime.notFunctionError(fn);
+                }
+                Object fnThis = (scope instanceof TopLevel tl) ? tl.getGlobalThis() : thisObj;
+                return c.call(cx, scope, fnThis, new Object[] {b.sab(), b.value()});
+            }
+
+            private Object js_report(Context cx, VarScope scope, Object thisObj, Object[] args) {
+                record.host.reports.offer(
+                        Context.toString(args.length > 0 ? args[0] : Undefined.instance));
+                return Undefined.instance;
+            }
+
+            private Object js_sleep(Context cx, VarScope scope, Object thisObj, Object[] args) {
+                sleepMs(args.length > 0 ? args[0] : Undefined.instance);
+                return Undefined.instance;
+            }
+
+            private Object js_leaving(Context cx, VarScope scope, Object thisObj, Object[] args) {
+                // The agent thread exits on its own once its script completes.
+                return Undefined.instance;
+            }
+
+            private Object js_monotonicNow(
+                    Context cx, VarScope scope, Object thisObj, Object[] args) {
+                return System.nanoTime() / 1_000_000.0;
+            }
+        }
+    }
+
     private TopLevel buildScope(Context cx, Test262Case testCase, TestMode mode) {
         TopLevel scope = cx.initSafeStandardObjects(new TopLevel());
 
         // Harness scripts may reference $262 while loading, so install it first.
         $262 proto = $262.init(cx, scope);
-        $262.install(scope, proto);
+        $262 d262 = $262.install(scope, proto);
+        d262.agent = new AgentHost(scope);
 
         for (String harnessFile : testCase.harnessFiles) {
             String harnessKey = harnessFile + '-' + mode.keyPart();
@@ -416,8 +634,9 @@ public class Test262SuiteTest {
             testMode.setup(cx);
 
             boolean failedEarly = false;
+            TopLevel scope = null;
             try {
-                TopLevel scope = buildScope(cx, testCase, testMode);
+                scope = buildScope(cx, testCase, testMode);
                 String str = testCase.source;
                 int line = 1;
                 if (useStrict) {
@@ -488,6 +707,18 @@ public class Test262SuiteTest {
                 if (markedAsFailing) return;
 
                 throw ex;
+            } finally {
+                shutdownAgents(scope);
+            }
+        }
+    }
+
+    /** Terminates any agent threads left running by a test case. */
+    private static void shutdownAgents(TopLevel scope) {
+        if (scope != null && scope.has("$262", scope)) {
+            Object d262 = scope.get("$262", scope);
+            if (d262 instanceof Test262SuiteTest.$262 d && d.agent instanceof AgentHost host) {
+                host.shutdown();
             }
         }
     }

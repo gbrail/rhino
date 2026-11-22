@@ -28,7 +28,9 @@ class Waiters {
     private static class Wtr {
         private final NativePromise promise;
         private final TaskQueue taskQueue;
-        private final long expiration;
+        // NanoTime-based so that measured wait durations (e.g. via $262.agent.monotonicNow)
+        // match the requested timeout instead of being short by up to a millisecond.
+        private final long expirationNanos;
 
         private TaskQueue.Task timerTask;
         private boolean notified;
@@ -38,13 +40,13 @@ class Waiters {
             this.promise = null;
             this.taskQueue = null;
             // TODO infinite timeout?
-            this.expiration = System.currentTimeMillis() + timeout;
+            this.expirationNanos = System.nanoTime() + timeout * 1_000_000L;
         }
 
         Wtr(Context cx, NativePromise p, int timeout) {
             this.promise = p;
             this.taskQueue = cx.getTaskQueue();
-            this.expiration = System.currentTimeMillis() + timeout;
+            this.expirationNanos = System.nanoTime() + timeout * 1_000_000L;
         }
 
         void wake(Result r) {
@@ -56,7 +58,7 @@ class Waiters {
                         (lcx) -> {
                             var result = origResult;
                             // Check for timeout even on a normal notification, as per spec
-                            if (System.currentTimeMillis() >= expiration) {
+                            if (System.nanoTime() >= expirationNanos) {
                                 result = Result.TIMED_OUT;
                             }
                             // OK to cancel even if it may have timed out
@@ -73,7 +75,9 @@ class Waiters {
 
         synchronized boolean waitUntilNotified() {
             while (!notified) {
-                long toWait = expiration - System.currentTimeMillis();
+                // Ceiling-divide so a positive sub-millisecond remainder still waits, instead of
+                // truncating to zero and timing out up to a millisecond early.
+                long toWait = (expirationNanos - System.nanoTime() + 999_999L) / 1_000_000L;
                 if (toWait <= 0) {
                     return false;
                 }
