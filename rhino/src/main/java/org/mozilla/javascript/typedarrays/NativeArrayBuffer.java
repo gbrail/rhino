@@ -570,6 +570,9 @@ public class NativeArrayBuffer extends ScriptableObject {
         if (isDetached()) {
             throw ccx.dataCloneErrorById("msg.clone.arraybuf.detached");
         }
+        if (isShared()) {
+            throw new AssertionError("Shared clone not implemented yet");
+        }
 
         NativeArrayBuffer target = new NativeArrayBuffer();
         target.maxByteLength = this.maxByteLength;
@@ -584,7 +587,7 @@ public class NativeArrayBuffer extends ScriptableObject {
             int len = getLength();
             var tmp = buffer.duplicate();
             tmp.limit(len);
-            target.buffer = allocateBuffer(len);
+            target.buffer = allocateBuffer(len, false);
             target.buffer.put(tmp);
             target.buffer.rewind();
         }
