@@ -3,6 +3,7 @@ package org.mozilla.javascript;
 import static org.mozilla.javascript.ClassDescriptor.Builder.value;
 import static org.mozilla.javascript.ClassDescriptor.Destination.CTOR;
 
+import java.math.BigInteger;
 import org.mozilla.javascript.typedarrays.AtomicSupport;
 import org.mozilla.javascript.typedarrays.WaitSupport;
 
@@ -170,6 +171,17 @@ public class NativeAtomics extends ScriptableObject {
     @SuppressWarnings("ThreadPriorityCheck")
     private static Object pause(
             Context cx, JSFunction f, Object nt, VarScope s, Object to, Object[] args) {
+        // Test262 checks if the optional argument is integral, which is
+        // not something we actually check for elsewhere!
+        Object n = objectArg(args, 0);
+        if (!Undefined.isUndefined(n)) {
+            if (!(n instanceof Number num) || n instanceof BigInteger) {
+                throw ScriptRuntime.typeErrorById("msg.atomics.pause.not.integral");
+            }
+            if (num.doubleValue() % 1.0 != 0.0) {
+                throw ScriptRuntime.typeErrorById("msg.atomics.pause.not.integral");
+            }
+        }
         Thread.yield();
         return Undefined.instance;
     }
@@ -182,10 +194,14 @@ public class NativeAtomics extends ScriptableObject {
         if (!arr.isShared()) {
             throw ScriptRuntime.typeErrorById("msg.arraybuf.notsharedarraybuf");
         }
-        int index = indexArg(args, 1);
-        // These have to be validated differently and in a very specific order
+        // These have to be validated differently and in a very specific order; the
+        // "can block" check comes after the argument validation.
+        int index = arr.validateAtomicAccess(objectArg(args, 1));
         Object val = objectArg(args, 2);
         Object timeout = objectArg(args, 3);
+        if (!cx.isBlockingAllowed()) {
+            throw ScriptRuntime.typeErrorById("msg.atomics.cannot.block");
+        }
         return waitable.wait(index, val, timeout);
     }
 
@@ -197,11 +213,15 @@ public class NativeAtomics extends ScriptableObject {
         if (!arr.isShared()) {
             throw ScriptRuntime.typeErrorById("msg.arraybuf.notsharedarraybuf");
         }
-        int index = indexArg(args, 1);
-        // These have to be validated differently and in a very specific order
+        // These have to be validated differently and in a very specific order; the
+        // "can block" check comes after the argument validation.
+        int index = arr.validateAtomicAccess(objectArg(args, 1));
         Object val = objectArg(args, 2);
         Object timeout = objectArg(args, 3);
-        return waitable.waitAsync(index, val, timeout);
+        if (!cx.isBlockingAllowed()) {
+            throw ScriptRuntime.typeErrorById("msg.atomics.cannot.block");
+        }
+        return waitable.waitAsync(cx, s, index, val, timeout);
     }
 
     private static Object notify(
@@ -214,8 +234,9 @@ public class NativeAtomics extends ScriptableObject {
         if (arr.isDetached()) {
             throw ScriptRuntime.typeErrorById("msg.arraybuf.detached");
         }
-        // Again, validation has to happen in a specific order
-        int index = indexArg(args, 1);
+        // Again, validation has to happen in a specific order: both the index and the
+        // count are evaluated before the non-shared buffer early return below.
+        int index = arr.validateAtomicAccess(objectArg(args, 1));
         int count = countArg(args, 2);
         if (!arr.isShared()) {
             return 0;

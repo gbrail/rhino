@@ -361,6 +361,9 @@ public class RunTest262 {
             // Ensure maximum compatibility, including future strict mode and "const" checks
             cx.setLanguageVersion(Context.VERSION_ECMASCRIPT);
             cx.setGeneratingDebug(true);
+            // Per test262's INTERPRETING.md the main agent may block unless the test requires
+            // CanBlockIsFalse; agents started via $262.agent always may.
+            cx.setBlockingAllowed(!testCase.hasFlag("CanBlockIsFalse"));
 
             mode.setup(cx);
 

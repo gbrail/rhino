@@ -9,8 +9,10 @@ package org.mozilla.javascript.typedarrays;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
+import org.mozilla.javascript.Context;
 import org.mozilla.javascript.ScriptRuntime;
 import org.mozilla.javascript.Undefined;
+import org.mozilla.javascript.VarScope;
 
 /**
  * This array supports atomic and regular operations on an Int32 array for a shared array buffer.
@@ -141,13 +143,12 @@ public class NativeSharedInt32Array extends NativeInt32Array implements WaitSupp
     }
 
     @Override
-    public Object waitAsync(int index, Object v, Object t) {
+    public Object waitAsync(Context cx, VarScope s, int index, Object v, Object t) {
         checkAtomicIndex(index);
         int val = ScriptRuntime.toInt32(v);
         int timeout = Waiters.getTimeout(t);
         var w = getWaiters();
-        var r = w.waitSync(index, timeout, () -> readCurrent(index) == val);
-        return Waiters.resultToString(r);
+        return w.waitAsync(cx, s, index, timeout, () -> readCurrent(index) == val);
     }
 
     @Override

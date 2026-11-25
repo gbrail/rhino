@@ -663,6 +663,19 @@ public abstract class NativeTypedArrayView<T> extends NativeArrayBufferView
         }
     }
 
+    /** Implements ValidateAtomicAccess; see {@link AtomicSupport#validateAtomicAccess}. */
+    public int validateAtomicAccess(Object indexVal) {
+        // The length and out-of-bounds state must be captured before coercing the index, whose
+        // valueOf may resize or detach the buffer.
+        boolean outOfBounds = isTypedArrayOutOfBounds();
+        int length = getLength();
+        int index = ScriptRuntime.toIndex(indexVal);
+        if (outOfBounds || index >= length) {
+            throw ScriptRuntime.rangeErrorById("msg.out.of.range.index", index);
+        }
+        return index;
+    }
+
     /** Used by atomic operations to coerce "toIntegerToInfinity" in a particular way */
     protected double coerceNumber(Object o) {
         double val = ScriptRuntime.toNumber(o);

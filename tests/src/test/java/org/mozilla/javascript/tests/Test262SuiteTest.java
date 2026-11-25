@@ -91,6 +91,9 @@ public class Test262SuiteTest {
     /** The test must be executed just once--in non-strict mode, only. */
     private static final String FLAG_NO_STRICT = "noStrict";
 
+    /** The main agent must not be able to block while executing the test */
+    private static final String CAN_BLOCK_FALSE = "CanBlockIsFalse";
+
     private static final File testDir;
     private static final String testHarnessDir;
     private static final String testProperties;
@@ -630,6 +633,9 @@ public class Test262SuiteTest {
             // Ensure maximum compatibility, including future strict mode and "const" checks
             cx.setLanguageVersion(Context.VERSION_ECMASCRIPT);
             cx.setGeneratingDebug(true);
+            // Per test262's INTERPRETING.md the main agent may block unless the test requires
+            // CanBlockIsFalse; agents started via $262.agent always may.
+            cx.setBlockingAllowed(!testCase.hasFlag(CAN_BLOCK_FALSE));
 
             testMode.setup(cx);
 

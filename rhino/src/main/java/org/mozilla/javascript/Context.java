@@ -363,6 +363,13 @@ public class Context implements Closeable {
      */
     public static final int FEATURE_JAVA_SERIALIZATION = 23;
 
+    /**
+     * Determines whether the Atomics object is allowed to block the current thread.
+     *
+     * @since 2.0
+     */
+    public static final int FEATURE_ALLOW_BLOCKING = 24;
+
     public static final String languageVersionProperty = "language version";
     public static final String errorReporterProperty = "error reporter";
 
@@ -429,6 +436,7 @@ public class Context implements Closeable {
                         ? EvaluationMethod.Compiler
                         : EvaluationMethod.Interpreter;
         maximumInterpreterStackDepth = Integer.MAX_VALUE;
+        blockingAllowed = factory.hasFeature(this, FEATURE_ALLOW_BLOCKING);
     }
 
     /**
@@ -2615,6 +2623,19 @@ public class Context implements Closeable {
         return taskQueue.isFinalizationEnabled();
     }
 
+    /**
+     * Control whether the Atomics object can block the current thread. Initialized to the value of
+     * the ALLOW_BLOCKING feature.
+     */
+    public void setBlockingAllowed(boolean b) {
+        this.blockingAllowed = b;
+    }
+
+    /** Return if the Atomics object may block the thread */
+    public boolean isBlockingAllowed() {
+        return blockingAllowed;
+    }
+
     /* ******** end of API ********* */
 
     /** Internal method that reports an error for missing calls to enter(). */
@@ -3068,6 +3089,7 @@ public class Context implements Closeable {
     private boolean generatingDebug;
     private boolean generatingDebugChanged;
     private boolean generatingSource = true;
+    private boolean blockingAllowed = true;
     boolean useDynamicScope;
     // interpreted mode defaulted to false, so we keep compatibility with that.
     private EvaluationMethod evaluationMethod = EvaluationMethod.Compiler;

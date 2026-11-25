@@ -10,8 +10,10 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.math.BigInteger;
 import java.nio.ByteOrder;
+import org.mozilla.javascript.Context;
 import org.mozilla.javascript.ScriptRuntime;
 import org.mozilla.javascript.Undefined;
+import org.mozilla.javascript.VarScope;
 
 public class NativeSharedBigInt64Array extends NativeBigInt64Array implements WaitSupport {
     private static final VarHandle handleLE =
@@ -162,8 +164,12 @@ public class NativeSharedBigInt64Array extends NativeBigInt64Array implements Wa
     }
 
     @Override
-    public Object waitAsync(int index, Object val, Object timeout) {
-        throw ScriptRuntime.typeError("Not implemented yet");
+    public Object waitAsync(Context cx, VarScope s, int index, Object v, Object t) {
+        checkAtomicIndex(index);
+        long val = ScriptRuntime.toBigInt(v).longValue();
+        int timeout = Waiters.getTimeout(t);
+        var w = getWaiters();
+        return w.waitAsync(cx, s, index, timeout, () -> readCurrent(index) == val);
     }
 
     @Override

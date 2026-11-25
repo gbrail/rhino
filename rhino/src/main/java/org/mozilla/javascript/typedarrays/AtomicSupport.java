@@ -21,6 +21,13 @@ public interface AtomicSupport {
         return false;
     }
 
+    /**
+     * Implements ValidateAtomicAccess for the given (not yet coerced) index argument: the view's
+     * length is retrieved before the index is coerced, and a RangeError is thrown if the coerced
+     * index is out of range. Returns the coerced index.
+     */
+    int validateAtomicAccess(Object indexVal);
+
     Object atomicLoad(int index);
 
     Object atomicStore(int index, Object val);
