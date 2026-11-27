@@ -179,4 +179,7 @@ decycle {
     ignoring from: "org.mozilla.javascript.lc.type.impl.factory.*", to: "org.mozilla.javascript.Context"
 
     /// --- LiveConnect end ---
+
+    // Typed arrays
+    ignoring from: "org.mozilla.javascript.*", to: "org.mozilla.javascript.typedarrays.*"
 }
