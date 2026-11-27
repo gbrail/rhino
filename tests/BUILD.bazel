@@ -64,8 +64,10 @@ java_library(
     name = "rhino-tests-lib",
     srcs = [
         "src/test/java/org/mozilla/javascript/testing/TestErrorReporter.java",
+        "src/test/java/org/mozilla/javascript/tests/AsyncAgentHost.java",
         "src/test/java/org/mozilla/javascript/tests/DoctestsTest.java",
         "src/test/java/org/mozilla/javascript/tests/ParserTest.java",
+        "src/test/java/org/mozilla/javascript/tests/Test262Support.java",
     ] + glob([
         "src/test/java/org/mozilla/javascript/tests/type_info/**/*.java",
         "src/test/java/org/mozilla/javascript/tests/commonjs/**/*.java",
@@ -99,7 +101,6 @@ java_test_suite(
             "src/test/java/org/mozilla/javascript/tests/RunJsTestParsingTest.java",
             "src/test/java/org/mozilla/javascript/tests/RunTest262.java",
             "src/test/java/org/mozilla/javascript/tests/RunTest262PathsTest.java",
-            "src/test/java/org/mozilla/javascript/tests/Test262AgentTest.java",
             "src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java",
             "src/test/java/org/mozilla/javascript/tests/Test262UnexpectedlyPassingTest.java",
             "src/test/java/org/mozilla/javascript/sourcemap/SourceMapSpecSuiteTest.java",
@@ -188,8 +189,10 @@ test_suite(
     name = "Test262SuiteTest",
     tests = sharded_parameterized_test(
         name = "Test262SuiteTest",
-        # "small" will result in build timeouts on GitHub Actions runners
+        # The default ("medium") timeout is not enough, since async tests that hit
+        # engine gaps burn their full $DONE deadline (30s) in every variant
         size = "medium",
+        timeout = "long",
         srcs = ["src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java"],
         data = [
             "testsrc/test262.properties",
@@ -221,8 +224,11 @@ test_suite(
     tags = ["manual"],
     tests = sharded_parameterized_test(
         name = "Test262SuiteValidationTest",
-        # "small" will result in build timeouts on GitHub Actions runners
+        # "small" will result in build timeouts on GitHub Actions runners, and
+        # "medium" is not enough either, since async tests that hit engine gaps
+        # burn their full $DONE deadline (30s) in every variant
         size = "medium",
+        timeout = "long",
         srcs = ["src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java"],
         data = [
             "testsrc/test262.properties",
@@ -282,30 +288,6 @@ java_junit5_test(
         ":test262_harness_overrides",
     ] + glob(["test262/**"]),
     test_class = "org.mozilla.javascript.tests.RunTest262PathsTest",
-    deps = [
-        ":rhino-tests-lib",
-        "//rhino",
-        "//rhino-tools",
-        "//testutils",
-        "@maven//:org_junit_jupiter_junit_jupiter_api",
-        "@maven//:org_junit_jupiter_junit_jupiter_params",
-        "@maven//:org_yaml_snakeyaml",
-    ] + JUNIT5_DEPS,
-)
-
-# Exercises the $262.agent host implementation; needs the test262 tree for sta.js.
-java_junit5_test(
-    name = "Test262AgentTest",
-    size = "small",
-    srcs = [
-        "src/test/java/org/mozilla/javascript/tests/Test262AgentTest.java",
-        "src/test/java/org/mozilla/javascript/tests/Test262SuiteTest.java",
-    ],
-    data = [
-        "testsrc/test262.properties",
-        ":test262_harness_overrides",
-    ] + glob(["test262/**"]),
-    test_class = "org.mozilla.javascript.tests.Test262AgentTest",
     deps = [
         ":rhino-tests-lib",
         "//rhino",

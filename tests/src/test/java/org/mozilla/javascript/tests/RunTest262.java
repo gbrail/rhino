@@ -131,9 +131,8 @@ public class RunTest262 {
         if (testCase.hasFlag("module")) {
             skipReasons.add("flag: module");
         }
-        if (testCase.hasFlag("async")) {
-            skipReasons.add("flag: async");
-        }
+        // The async flag is supported: the runner implements the $DONE protocol (async *syntax*
+        // is still gated by UNSUPPORTED_FEATURES).
         if (!skipReasons.isEmpty() && !force) {
             System.out.println("Skipped by the suite: " + String.join("; ", skipReasons));
             System.out.println("(use --force to run it anyway)");
@@ -369,8 +368,9 @@ public class RunTest262 {
 
             boolean failedEarly = false;
             TopLevel scope = null;
+            List<String> printed = new ArrayList<>();
             try {
-                scope = buildScope(cx, testCase, mode);
+                scope = buildScope(cx, testCase, mode, printed);
                 String str = testCase.source();
                 int line = 1;
                 if (useStrict) {
@@ -383,6 +383,13 @@ public class RunTest262 {
 
                 failedEarly = false; // not after this line
                 caseScript.exec(cx, scope, scope.getGlobalThis());
+
+                if (testCase.hasFlag("async")) {
+                    String asyncFailure = Test262SuiteTest.waitForAsyncCompletion(cx, printed);
+                    if (asyncFailure != null) {
+                        return VariantResult.fail(asyncFailure);
+                    }
+                }
 
                 if (testCase.isNegative()) {
                     return VariantResult.fail(
@@ -426,42 +433,63 @@ public class RunTest262 {
     private static void shutdownAgents(TopLevel scope) {
         if (scope != null && scope.has("$262", scope)) {
             Object d262 = scope.get("$262", scope);
-            if (d262 instanceof Test262SuiteTest.$262 d
-                    && d.agent instanceof Test262SuiteTest.AgentHost host) {
+            if (d262 instanceof Test262Support d && d.agent instanceof AsyncAgentHost host) {
                 host.shutdown();
             }
         }
     }
 
     private static TopLevel buildScope(
-            Context cx, Test262SuiteTest.Test262Case testCase, Test262SuiteTest.TestMode mode) {
+            Context cx,
+            Test262SuiteTest.Test262Case testCase,
+            Test262SuiteTest.TestMode mode,
+            List<String> printed) {
         TopLevel scope = cx.initSafeStandardObjects(new TopLevel());
 
-        // Harness scripts may reference $262 while loading, so install it first.
-        Test262SuiteTest.$262 proto = Test262SuiteTest.$262.init(cx, scope);
-        Test262SuiteTest.$262 d262 = Test262SuiteTest.$262.install(scope, proto);
-        d262.agent = new Test262SuiteTest.AgentHost(scope);
+        // Host-defined function (INTERPRETING.md): print exposes the test's output to the
+        // runner and is the completion channel for async tests.
+        Test262SuiteTest.installPrintCapture(scope, printed);
+
+        if (testCase.hasFlag("async")) {
+            // Must precede the harness files, which decide on their setTimeout fallback.
+            Test262SuiteTest.installSetTimeout(scope);
+        }
+
+        // Harness scripts may reference $262 while loading, so install it first. Agent
+        // realms get sta.js, since test262 agent scripts may reference its globals.
+        AsyncAgentHost host = AsyncAgentHost.install(cx, scope);
+        host.addRealmInitializer((c, s) -> execHarnessScript(c, s, mode, "sta.js"));
 
         for (String harnessFile : testCase.harnessFiles()) {
-            String harnessKey = harnessFile + '-' + mode.keyPart();
-            Script harnessScript =
-                    Test262SuiteTest.HARNESS_SCRIPT_CACHE.computeIfAbsent(
-                            harnessKey,
-                            k -> {
-                                String harnessPath =
-                                        Test262SuiteTest.resolveHarnessPath(harnessFile);
-                                try (Reader reader = new FileReader(harnessPath)) {
-                                    String script = Kit.readReader(reader);
-                                    return cx.compileString(script, harnessPath, 1, null);
-                                } catch (IOException ioe) {
-                                    throw new RuntimeException(
-                                            "Error reading harness file " + harnessPath, ioe);
-                                }
-                            });
-            harnessScript.exec(cx, scope, scope.getGlobalThis());
+            execHarnessScript(cx, scope, mode, harnessFile);
+        }
+
+        if (testCase.hasFlag("async")) {
+            // INTERPRETING.md: for async tests, doneprintHandle.js (which defines $DONE via
+            // print) is evaluated after the Test262-defined bindings.
+            execHarnessScript(cx, scope, mode, "doneprintHandle.js");
         }
 
         return scope;
+    }
+
+    private static void execHarnessScript(
+            Context cx, TopLevel scope, Test262SuiteTest.TestMode mode, String harnessFile) {
+        String harnessKey = harnessFile + '-' + mode.keyPart();
+        Script harnessScript =
+                Test262SuiteTest.HARNESS_SCRIPT_CACHE.computeIfAbsent(
+                        harnessKey,
+                        k -> {
+                            String harnessPath = Test262SuiteTest.resolveHarnessPath(harnessFile);
+                            try (Reader reader = new FileReader(harnessPath)) {
+                                String script = Kit.readReader(reader);
+                                return cx.compileString(script, harnessPath, 1, null);
+                            } catch (IOException ioe) {
+                                throw new RuntimeException(
+                                        "Error reading harness file " + harnessPath, ioe);
+                            }
+                        });
+        harnessScript.exec(cx, scope, scope.getGlobalThis());
     }
 
     private static String extractJSErrorName(RhinoException ex) {

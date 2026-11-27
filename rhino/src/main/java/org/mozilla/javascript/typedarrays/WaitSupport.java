@@ -13,4 +13,7 @@ public interface WaitSupport {
      * Wakes up to {@code count} waiters at {@code index}; the buffer must be shared and attached.
      */
     Object notify(int index, int count);
+
+    /** Number of threads currently waiting at {@code index}; intended for tests. */
+    int numWaiters(int index);
 }

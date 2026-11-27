@@ -138,7 +138,7 @@ public class NativeSharedInt32Array extends NativeInt32Array implements WaitSupp
         int val = ScriptRuntime.toInt32(v);
         int timeout = Waiters.getTimeout(t);
         var w = getWaiters();
-        var r = w.waitSync(index, timeout, () -> readCurrent(index) == val);
+        var r = w.waitSync(waitKey(index), timeout, () -> readCurrent(index) == val);
         return Waiters.resultToString(r);
     }
 
@@ -148,17 +148,29 @@ public class NativeSharedInt32Array extends NativeInt32Array implements WaitSupp
         int val = ScriptRuntime.toInt32(v);
         int timeout = Waiters.getTimeout(t);
         var w = getWaiters();
-        return w.waitAsync(cx, s, index, timeout, () -> readCurrent(index) == val);
+        return w.waitAsync(cx, s, waitKey(index), timeout, () -> readCurrent(index) == val);
     }
 
     @Override
     public Object notify(int index, int count) {
         checkAtomicIndex(index);
-        return getWaiters().notify(index, count);
+        return getWaiters().notify(waitKey(index), count);
+    }
+
+    @Override
+    public int numWaiters(int index) {
+        checkAtomicIndex(index);
+        return getWaiters().waiterCount(waitKey(index));
     }
 
     private Waiters getWaiters() {
         return arrayBuffer.getWaiters();
+    }
+
+    // Waiters are keyed by the byte offset within the buffer rather than the view-relative
+    // index, so that views with different offsets wait on and wake each other, per spec.
+    private int waitKey(int index) {
+        return (index * BYTES_PER_ELEMENT) + offset;
     }
 
     private int readCurrent(int index) {

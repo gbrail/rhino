@@ -1,8 +1,8 @@
 package org.mozilla.javascript.typedarrays;
 
-import java.util.ArrayDeque;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -108,7 +108,7 @@ class Waiters {
                         return l;
                     }
                     if (l == null) {
-                        l = new ArrayDeque<>();
+                        l = new ConcurrentLinkedQueue<>();
                     }
                     l.offer(w);
                     return l;
@@ -156,7 +156,7 @@ class Waiters {
                         return l;
                     }
                     if (l == null) {
-                        l = new ArrayDeque<>();
+                        l = new ConcurrentLinkedQueue<>();
                     }
 
                     var p = NativePromise.create(s);

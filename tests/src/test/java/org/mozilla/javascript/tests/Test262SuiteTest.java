@@ -28,15 +28,10 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Queue;
 import java.util.Scanner;
 import java.util.Set;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -54,13 +49,12 @@ import org.mozilla.javascript.Context;
 import org.mozilla.javascript.Context.EvaluationMethod;
 import org.mozilla.javascript.EvaluatorException;
 import org.mozilla.javascript.Kit;
+import org.mozilla.javascript.LambdaFunction;
 import org.mozilla.javascript.RhinoException;
-import org.mozilla.javascript.ScopeObject;
 import org.mozilla.javascript.Script;
 import org.mozilla.javascript.ScriptRuntime;
-import org.mozilla.javascript.Scriptable;
 import org.mozilla.javascript.ScriptableObject;
-import org.mozilla.javascript.SymbolKey;
+import org.mozilla.javascript.SerializableCallable;
 import org.mozilla.javascript.TopLevel;
 import org.mozilla.javascript.Undefined;
 import org.mozilla.javascript.VarScope;
@@ -72,7 +66,6 @@ import org.mozilla.javascript.testutils.Sharding;
 import org.mozilla.javascript.testutils.TestSource;
 import org.mozilla.javascript.tools.SourceReader;
 import org.mozilla.javascript.tools.shell.ShellContextFactory;
-import org.mozilla.javascript.typedarrays.NativeArrayBuffer;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.error.YAMLException;
 
@@ -132,11 +125,19 @@ public class Test262SuiteTest {
             new HashSet<>(
                     Arrays.asList(
                             "IsHTMLDDA",
+                            "Array.fromAsync",
                             "async-functions",
                             "async-iteration",
+                            "await-dictionary",
                             "class",
                             "class-fields-private",
                             "class-fields-public",
+                            "dynamic-import",
+                            "explicit-resource-management",
+                            "import-attributes",
+                            "import-text",
+                            "json-modules",
+                            "source-phase-imports",
                             "tail-call-optimization",
                             "Temporal",
                             "upsert",
@@ -278,96 +279,6 @@ public class Test262SuiteTest {
     }
 
     /**
-     * @see https://github.com/tc39/test262/blob/main/INTERPRETING.md#host-defined-functions
-     */
-    public static class $262 extends ScriptableObject {
-
-        $262() {
-            super();
-        }
-
-        // The $262.agent object for this realm, installed by the suite; null in realms that do
-        // not support agents (e.g. sub-realms created via $262.createRealm).
-        Object agent;
-
-        $262(VarScope scope, Scriptable prototype) {
-            super(scope, prototype);
-        }
-
-        static $262 init(Context cx, VarScope scope) {
-            $262 proto = new $262();
-            proto.setPrototype(getObjectPrototype(scope));
-            proto.setParentScope(scope);
-
-            proto.defineProperty(scope, "gc", 0, $262::gc);
-            proto.defineProperty(scope, "createRealm", 0, $262::createRealm);
-            proto.defineProperty(scope, "evalScript", 1, $262::evalScript);
-            proto.defineProperty(scope, "detachArrayBuffer", 0, $262::detachArrayBuffer);
-
-            proto.defineProperty(cx, scope, "global", $262::getGlobal, null, DONTENUM | READONLY);
-            proto.defineProperty(cx, scope, "agent", $262::getAgent, null, DONTENUM | READONLY);
-
-            proto.defineProperty(SymbolKey.TO_STRING_TAG, "__262__", DONTENUM | READONLY);
-
-            ScriptableObject.defineProperty(scope, "__262__", proto, DONTENUM);
-            return proto;
-        }
-
-        static $262 install(ScopeObject scope, Scriptable parentScope) {
-            $262 instance = new $262(scope, parentScope);
-
-            scope.put("$262", scope, instance);
-            scope.setAttributes("$262", ScriptableObject.DONTENUM);
-
-            return instance;
-        }
-
-        private static Object gc(Context cx, VarScope scope, Object thisObj, Object[] args) {
-            System.gc();
-            return Undefined.instance;
-        }
-
-        public static Object evalScript(Context cx, VarScope scope, Object thisObj, Object[] args) {
-            if (args.length == 0) {
-                throw ScriptRuntime.throwError(cx, scope, "not enough args");
-            }
-            String source = Context.toString(args[0]);
-            return cx.evaluateString(scope, source, "<evalScript>", 1, null);
-        }
-
-        public static Object getGlobal(Scriptable scriptable) {
-            return ((TopLevel) scriptable.getParentScope()).getGlobalThis();
-        }
-
-        public static $262 createRealm(Context cx, VarScope scope, Object thisObj, Object[] args) {
-            TopLevel realm = cx.initSafeStandardObjects(new TopLevel());
-            return install(realm, ScriptRuntime.toObject(realm, thisObj).getPrototype());
-        }
-
-        public static Object detachArrayBuffer(
-                Context cx, VarScope scope, Object thisObj, Object[] args) {
-            Scriptable buf = ScriptRuntime.toObject(scope, args[0]);
-            if (buf instanceof NativeArrayBuffer) {
-                ((NativeArrayBuffer) buf).detach();
-            }
-            return Undefined.instance;
-        }
-
-        public static Object getAgent(Scriptable scriptable) {
-            Object agent = ((Test262SuiteTest.$262) scriptable).agent;
-            if (agent == null) {
-                throw new UnsupportedOperationException("$262.agent property not available here");
-            }
-            return agent;
-        }
-
-        @Override
-        public String getClassName() {
-            return "__262__";
-        }
-    }
-
-    /**
      * Resolve a harness file name from a test's "includes" metadata to the path of the script to
      * actually load, substituting a local override when one exists. Visible for testing.
      */
@@ -375,236 +286,156 @@ public class Test262SuiteTest {
         return HARNESS_OVERRIDES.getOrDefault(harnessFile, testHarnessDir + '/' + harnessFile);
     }
 
-    /**
-     * Implementation of the test262 {@code $262.agent} host API (see test262/INTERPRETING.md). Each
-     * agent runs its script on a dedicated thread with its own realm; agents coordinate with the
-     * parent through SharedArrayBuffers delivered by {@code broadcast} and a queue of string
-     * reports.
-     */
-    public static class AgentHost extends ScriptableObject {
-        private final List<Record> agents = new CopyOnWriteArrayList<>();
-        private final Queue<String> reports = new ConcurrentLinkedQueue<>();
-
-        AgentHost(VarScope scope) {
-            super(scope, null);
-            setPrototype(getObjectPrototype(scope));
-            defineProperty(scope, "start", 1, this::js_start);
-            defineProperty(scope, "broadcast", 1, this::js_broadcast);
-            defineProperty(scope, "getReport", 0, this::js_getReport);
-            defineProperty(scope, "sleep", 1, this::js_sleep);
-            defineProperty(scope, "monotonicNow", 0, this::js_monotonicNow);
-        }
-
-        @Override
-        public String getClassName() {
-            return "__262__.agent";
-        }
-
-        private Object js_start(Context cx, VarScope scope, Object thisObj, Object[] args) {
-            Record record = new Record(this, Context.toString(args[0]));
-            agents.add(record);
-            record.start();
-            await(record.started);
-            return Undefined.instance;
-        }
-
-        private Object js_broadcast(Context cx, VarScope scope, Object thisObj, Object[] args) {
-            Object sab = args.length > 0 ? args[0] : Undefined.instance;
-            Object value = args.length > 1 ? args[1] : Undefined.instance;
-            Broadcast broadcast = new Broadcast(sab, value, new CountDownLatch(agents.size()));
-            for (Record record : agents) {
-                record.inbox.offer(broadcast);
-            }
-            await(broadcast.ack);
-            return Undefined.instance;
-        }
-
-        private Object js_getReport(Context cx, VarScope scope, Object thisObj, Object[] args) {
-            return reports.poll();
-        }
-
-        private Object js_sleep(Context cx, VarScope scope, Object thisObj, Object[] args) {
-            sleepMs(args.length > 0 ? args[0] : Undefined.instance);
-            return Undefined.instance;
-        }
-
-        private Object js_monotonicNow(Context cx, VarScope scope, Object thisObj, Object[] args) {
-            return System.nanoTime() / 1_000_000.0;
-        }
-
-        static void sleepMs(Object ms) {
-            try {
-                Thread.sleep((long) Math.max(0, ScriptRuntime.toNumber(ms)));
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-
-        private static void await(CountDownLatch latch) {
-            try {
-                latch.await();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new RuntimeException(e);
-            }
-        }
-
-        /** Interrupts and joins any agents still running. Called when the test case finishes. */
-        void shutdown() {
-            for (Record record : agents) {
-                if (record.thread != null) {
-                    record.thread.interrupt();
-                    try {
-                        record.thread.join(500);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
-                }
-            }
-            agents.clear();
-        }
-
-        record Broadcast(Object sab, Object value, CountDownLatch ack) {}
-
-        /** A single concurrent agent: one thread, one realm, one broadcast inbox. */
-        static final class Record {
-            private final AgentHost host;
-            private final String code;
-            private final CountDownLatch started = new CountDownLatch(1);
-            final BlockingQueue<Broadcast> inbox = new LinkedBlockingQueue<>();
-            private volatile Side side;
-            private volatile Thread thread;
-
-            Record(AgentHost host, String code) {
-                this.host = host;
-                this.code = code;
-            }
-
-            void start() {
-                thread = new Thread(this::run, "test262-agent");
-                thread.setDaemon(true);
-                thread.start();
-            }
-
-            private void run() {
-                try (Context cx = Context.enter()) {
-                    cx.setLanguageVersion(Context.VERSION_ECMASCRIPT);
-                    TopLevel scope = cx.initSafeStandardObjects(new TopLevel());
-                    installStaJs(cx, scope);
-                    $262 d262 = $262.install(scope, $262.init(cx, scope));
-                    side = new Side(this, scope);
-                    d262.agent = side;
-                    started.countDown();
-                    cx.evaluateString(scope, code, "<test262-agent>", 1, null);
-                } catch (Throwable t) {
-                    // Surface agent-side failures to the parent so tests fail instead of hanging.
-                    host.reports.offer("Agent error: " + t);
-                } finally {
-                    // Unblocks Host.js_start if realm setup failed before the countDown above.
-                    started.countDown();
-                }
-            }
-
-            // Agent scripts may reference Test262Error, which sta.js defines.
-            private void installStaJs(Context cx, TopLevel scope) throws IOException {
-                String path = resolveHarnessPath("sta.js");
-                try (Reader reader = new FileReader(path)) {
-                    cx.evaluateString(scope, Kit.readReader(reader), path, 1, null);
-                }
-            }
-        }
-
-        /** The agent-side object installed as {@code $262.agent} inside an agent realm. */
-        static final class Side extends ScriptableObject {
-            private final Record record;
-            private final TopLevel scope;
-
-            Side(Record record, TopLevel scope) {
-                super(scope, null);
-                this.record = record;
-                this.scope = scope;
-                setPrototype(getObjectPrototype(scope));
-                defineProperty(scope, "receiveBroadcast", 1, this::js_receiveBroadcast);
-                defineProperty(scope, "report", 1, this::js_report);
-                defineProperty(scope, "sleep", 1, this::js_sleep);
-                defineProperty(scope, "leaving", 0, this::js_leaving);
-                defineProperty(scope, "monotonicNow", 0, this::js_monotonicNow);
-            }
-
-            @Override
-            public String getClassName() {
-                return "__262__.agent";
-            }
-
-            private Object js_receiveBroadcast(
-                    Context cx, VarScope scope, Object thisObj, Object[] args) {
-                Broadcast b;
-                try {
-                    b = record.inbox.take();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new RuntimeException(e);
-                }
-                b.ack().countDown();
-                Object fn = args.length > 0 ? args[0] : Undefined.instance;
-                if (!(fn instanceof Callable c)) {
-                    throw ScriptRuntime.notFunctionError(fn);
-                }
-                Object fnThis = (scope instanceof TopLevel tl) ? tl.getGlobalThis() : thisObj;
-                return c.call(cx, scope, fnThis, new Object[] {b.sab(), b.value()});
-            }
-
-            private Object js_report(Context cx, VarScope scope, Object thisObj, Object[] args) {
-                record.host.reports.offer(
-                        Context.toString(args.length > 0 ? args[0] : Undefined.instance));
-                return Undefined.instance;
-            }
-
-            private Object js_sleep(Context cx, VarScope scope, Object thisObj, Object[] args) {
-                sleepMs(args.length > 0 ? args[0] : Undefined.instance);
-                return Undefined.instance;
-            }
-
-            private Object js_leaving(Context cx, VarScope scope, Object thisObj, Object[] args) {
-                // The agent thread exits on its own once its script completes.
-                return Undefined.instance;
-            }
-
-            private Object js_monotonicNow(
-                    Context cx, VarScope scope, Object thisObj, Object[] args) {
-                return System.nanoTime() / 1_000_000.0;
-            }
-        }
-    }
-
-    private TopLevel buildScope(Context cx, Test262Case testCase, TestMode mode) {
+    private TopLevel buildScope(
+            Context cx, Test262Case testCase, TestMode mode, List<String> printed) {
         TopLevel scope = cx.initSafeStandardObjects(new TopLevel());
 
-        // Harness scripts may reference $262 while loading, so install it first.
-        $262 proto = $262.init(cx, scope);
-        $262 d262 = $262.install(scope, proto);
-        d262.agent = new AgentHost(scope);
+        // Host-defined function (INTERPRETING.md): print exposes the test's output to the
+        // runner and is the completion channel for async tests.
+        installPrintCapture(scope, printed);
+
+        if (testCase.hasFlag("async")) {
+            // Must precede the harness files, which decide on their setTimeout fallback.
+            installSetTimeout(scope);
+        }
+
+        // Harness scripts may reference $262 while loading, so install it first. Agent
+        // realms get sta.js, since test262 agent scripts may reference its globals.
+        AsyncAgentHost host = AsyncAgentHost.install(cx, scope);
+        host.addRealmInitializer((c, s) -> execHarnessScript(c, s, mode, "sta.js"));
 
         for (String harnessFile : testCase.harnessFiles) {
-            String harnessKey = harnessFile + '-' + mode.keyPart();
-            Script harnessScript =
-                    HARNESS_SCRIPT_CACHE.computeIfAbsent(
-                            harnessKey,
-                            k -> {
-                                String harnessPath = resolveHarnessPath(harnessFile);
-                                try (Reader reader = new FileReader(harnessPath)) {
-                                    String script = Kit.readReader(reader);
+            execHarnessScript(cx, scope, mode, harnessFile);
+        }
 
-                                    return cx.compileString(script, harnessPath, 1, null);
-                                } catch (IOException ioe) {
-                                    throw new RuntimeException(
-                                            "Error reading test file " + harnessPath, ioe);
-                                }
-                            });
-            harnessScript.exec(cx, scope, scope.getGlobalThis());
+        if (testCase.hasFlag("async")) {
+            // INTERPRETING.md: for async tests, doneprintHandle.js (which defines $DONE via
+            // print) is evaluated after the Test262-defined bindings.
+            execHarnessScript(cx, scope, mode, "doneprintHandle.js");
         }
 
         return scope;
+    }
+
+    private static void execHarnessScript(
+            Context cx, TopLevel scope, TestMode mode, String harnessFile) {
+        String harnessKey = harnessFile + '-' + mode.keyPart();
+        Script harnessScript =
+                HARNESS_SCRIPT_CACHE.computeIfAbsent(
+                        harnessKey,
+                        k -> {
+                            String harnessPath = resolveHarnessPath(harnessFile);
+                            try (Reader reader = new FileReader(harnessPath)) {
+                                String script = Kit.readReader(reader);
+
+                                return cx.compileString(script, harnessPath, 1, null);
+                            } catch (IOException ioe) {
+                                throw new RuntimeException(
+                                        "Error reading test file " + harnessPath, ioe);
+                            }
+                        });
+        harnessScript.exec(cx, scope, scope.getGlobalThis());
+    }
+
+    /**
+     * Installs setTimeout on the test realm, scheduling callbacks as timed tasks (macrotasks) on
+     * the context's task queue. Async tests must get this before the harness files load: without
+     * it, the harness's fallback emulates setTimeout with a microtask chain, which starves
+     * scheduled timers like the ones behind Atomics.waitAsync timeouts.
+     */
+    static void installSetTimeout(TopLevel scope) {
+        final int[] nextId = {1};
+        LambdaFunction fn =
+                new LambdaFunction(
+                        scope,
+                        "setTimeout",
+                        2,
+                        (SerializableCallable)
+                                (c, s, thisObj, args) -> {
+                                    Object callback =
+                                            args.length > 0 ? args[0] : Undefined.instance;
+                                    double delay =
+                                            args.length > 1 ? ScriptRuntime.toNumber(args[1]) : 0;
+                                    c.getTaskQueue()
+                                            .schedule(
+                                                    lcx -> {
+                                                        if (callback instanceof Callable cb) {
+                                                            cb.call(
+                                                                    lcx,
+                                                                    scope,
+                                                                    scope.getGlobalThis(),
+                                                                    Arrays.copyOfRange(
+                                                                            args, 2, args.length));
+                                                        }
+                                                    },
+                                                    Math.max(0, (long) delay),
+                                                    TimeUnit.MILLISECONDS);
+                                    return nextId[0]++;
+                                });
+        scope.defineProperty("setTimeout", fn, ScriptableObject.DONTENUM);
+    }
+
+    /** Installs the host-defined print function (INTERPRETING.md), capturing its output. */
+    static void installPrintCapture(TopLevel scope, List<String> printed) {
+        LambdaFunction print =
+                new LambdaFunction(
+                        scope,
+                        "print",
+                        1,
+                        (SerializableCallable)
+                                (cx, s, thisObj, args) -> {
+                                    printed.add(args.length > 0 ? Context.toString(args[0]) : "");
+                                    return Undefined.instance;
+                                });
+        scope.defineProperty("print", print, ScriptableObject.DONTENUM);
+    }
+
+    /** Maximum time to wait for an async test to call $DONE before failing it. */
+    private static final long ASYNC_TEST_TIMEOUT_MS = 30_000;
+
+    /**
+     * Waits for an async-flagged test to signal completion through the captured print output:
+     * 'Test262:AsyncTestComplete' means success, and a string prefixed with
+     * 'Test262:AsyncTestFailure:' means failure (INTERPRETING.md). The context's task queue is
+     * pumped in between, so that Promises and timers can make progress.
+     *
+     * @return the failure message, or null if the test completed successfully
+     */
+    static String waitForAsyncCompletion(Context cx, List<String> printed) {
+        long deadline = System.currentTimeMillis() + ASYNC_TEST_TIMEOUT_MS;
+        while (true) {
+            String failure = null;
+            boolean complete = false;
+            for (String line : printed) {
+                if (line.equals("Test262:AsyncTestComplete")) {
+                    complete = true;
+                } else if (line.startsWith("Test262:AsyncTestFailure:")) {
+                    failure = line.substring("Test262:AsyncTestFailure:".length()).trim();
+                }
+            }
+            if (failure != null) {
+                return failure;
+            }
+            if (complete) {
+                return null;
+            }
+            long now = System.currentTimeMillis();
+            if (now >= deadline) {
+                return "async test timed out after "
+                        + ASYNC_TEST_TIMEOUT_MS
+                        + " ms without calling $DONE()";
+            }
+            // Run due timers and microtasks, then wait briefly (capped, so that work posted
+            // from other threads, e.g. an agent's notify, is picked up promptly).
+            long delay = cx.getTaskQueue().runTasks();
+            long waitMs = Math.min(delay < 0 ? 10 : delay, 10);
+            try {
+                Thread.sleep(Math.min(waitMs, deadline - now));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "interrupted while waiting for the async test to complete";
+            }
+        }
     }
 
     private static String extractJSErrorName(RhinoException ex) {
@@ -641,8 +472,9 @@ public class Test262SuiteTest {
 
             boolean failedEarly = false;
             TopLevel scope = null;
+            List<String> printed = new ArrayList<>();
             try {
-                scope = buildScope(cx, testCase, testMode);
+                scope = buildScope(cx, testCase, testMode, printed);
                 String str = testCase.source;
                 int line = 1;
                 if (useStrict) {
@@ -655,6 +487,13 @@ public class Test262SuiteTest {
 
                 failedEarly = false; // not after this line
                 caseScript.exec(cx, scope, scope.getGlobalThis());
+
+                if (testCase.hasFlag("async")) {
+                    String asyncFailure = waitForAsyncCompletion(cx, printed);
+                    if (asyncFailure != null) {
+                        fail(asyncFailure);
+                    }
+                }
 
                 if (testCase.isNegative()) {
                     fail(
@@ -723,7 +562,7 @@ public class Test262SuiteTest {
     private static void shutdownAgents(TopLevel scope) {
         if (scope != null && scope.has("$262", scope)) {
             Object d262 = scope.get("$262", scope);
-            if (d262 instanceof Test262SuiteTest.$262 d && d.agent instanceof AgentHost host) {
+            if (d262 instanceof Test262Support d && d.agent instanceof AsyncAgentHost host) {
                 host.shutdown();
             }
         }
@@ -952,8 +791,10 @@ public class Test262SuiteTest {
                     continue fileLoop;
                 }
             }
-            // 2. it runs in an unsupported environment
-            if (testCase.hasFlag("module") || testCase.hasFlag("async")) {
+            // 2. it runs in an unsupported environment. (The async flag is supported: the
+            // runner implements the $DONE protocol; async *syntax* is still gated by the
+            // unsupported features above.)
+            if (testCase.hasFlag("module")) {
                 if (includeUnsupported) {
                     TestResultTracker tracker =
                             RESULT_TRACKERS.computeIfAbsent(
