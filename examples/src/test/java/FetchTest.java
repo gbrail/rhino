@@ -16,12 +16,14 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mozilla.javascript.Context;
+import org.mozilla.javascript.ScriptableObject;
 import org.mozilla.javascript.TopLevel;
 import org.mozilla.javascript.testutils.Utils;
 
 /**
  * Tests for the {@link Fetch} example class, which registers a {@code fetch} function that
- * implements a subset of the JavaScript fetch API on top of the {@code java.net.http} package.
+ * implements a subset of the JavaScript fetch API on top of the async API of the {@code
+ * java.net.http} package.
  *
  * <p>This class is in the default package because the {@code Fetch} class it tests is also in the
  * default package, which makes it inaccessible from a named package.
@@ -82,14 +84,27 @@ public class FetchTest {
         return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
-    private static Object run(String script) {
-        final Object[] result = new Object[1];
+    /**
+     * Evaluate the given script, run the task queue until all in-flight fetches have settled, and
+     * return the value of the global "result" variable.
+     */
+    private static String run(String script) {
+        final String[] result = new String[1];
         Utils.runWithAllModes(
                 cx -> {
                     cx.setLanguageVersion(Context.VERSION_ECMASCRIPT);
                     TopLevel scope = cx.initStandardObjects();
                     Fetch.install(scope);
-                    result[0] = cx.evaluateString(scope, script, "test.js", 1, null);
+                    cx.evaluateString(scope, script, "test.js", 1, null);
+                    try {
+                        cx.getTaskQueue().runAllTasks();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException(e);
+                    }
+                    // A fetch must never leave the task queue pinned.
+                    assertEquals(0, cx.getTaskQueue().getPinCount());
+                    result[0] = Context.toString(ScriptableObject.getProperty(scope, "result"));
                     return null;
                 });
         return result[0];
@@ -100,9 +115,12 @@ public class FetchTest {
         assertEquals(
                 "200, true, Hello, world!",
                 run(
-                        "var r = fetch('"
+                        "result = 'pending';"
+                                + "fetch('"
                                 + base
-                                + "/text'); r.status + ', ' + r.ok + ', ' + r.text();"));
+                                + "/text').then("
+                                + "  r => { result = r.status + ', ' + r.ok + ', ' + r.text(); },"
+                                + "  e => { result = 'error: ' + e.message; });"));
     }
 
     @Test
@@ -110,9 +128,26 @@ public class FetchTest {
         assertEquals(
                 "rhino, 42",
                 run(
-                        "var r = fetch('"
+                        "result = 'pending';"
+                                + "fetch('"
                                 + base
-                                + "/json'); var j = r.json(); j.name + ', ' + j.count;"));
+                                + "/json').then("
+                                + "  r => { var j = r.json(); result = j.name + ', ' + j.count; },"
+                                + "  e => { result = 'error: ' + e.message; });"));
+    }
+
+    @Test
+    public void returnsPendingPromise() {
+        // The fetch must not block: right after starting it, "result" must still be pending, and
+        // the returned value must be a promise that settles to the response status.
+        assertEquals(
+                "pending, 200",
+                run(
+                        "var p = fetch('"
+                                + base
+                                + "/text'); result = (p instanceof Promise) ? 'pending' : 'not a promise';"
+                                + "p.then(r => { result += ', ' + r.status; },"
+                                + "     e => { result += ', error'; });"));
     }
 
     @Test
@@ -120,10 +155,12 @@ public class FetchTest {
         assertEquals(
                 "POST, {\"a\":1,\"s\":\"x\"}, application/json",
                 run(
-                        "var r = fetch('"
+                        "result = 'pending';"
+                                + "fetch('"
                                 + base
-                                + "/echo', {method: 'POST', body: {a: 1, s: 'x'}});"
-                                + "var j = r.json(); j.method + ', ' + j.body + ', ' + j.contentType;"));
+                                + "/echo', {method: 'POST', body: {a: 1, s: 'x'}}).then("
+                                + "  r => { var j = r.json(); result = j.method + ', ' + j.body + ', ' + j.contentType; },"
+                                + "  e => { result = 'error: ' + e.message; });"));
     }
 
     @Test
@@ -131,10 +168,12 @@ public class FetchTest {
         assertEquals(
                 "POST, plain text, ",
                 run(
-                        "var r = fetch('"
+                        "result = 'pending';"
+                                + "fetch('"
                                 + base
-                                + "/echo', {method: 'POST', body: 'plain text'});"
-                                + "var j = r.json(); j.method + ', ' + j.body + ', ' + j.contentType;"));
+                                + "/echo', {method: 'POST', body: 'plain text'}).then("
+                                + "  r => { var j = r.json(); result = j.method + ', ' + j.body + ', ' + j.contentType; },"
+                                + "  e => { result = 'error: ' + e.message; });"));
     }
 
     @Test
@@ -143,7 +182,7 @@ public class FetchTest {
                 "404, false, Not Found",
                 run(
                         "var r = new Response('Not Found', 404);"
-                                + "r.status + ', ' + r.ok + ', ' + r.text();"));
+                                + "result = r.status + ', ' + r.ok + ', ' + r.text();"));
     }
 
     @Test
@@ -153,21 +192,42 @@ public class FetchTest {
             port = s.getLocalPort();
         }
         String result =
-                String.valueOf(
-                        run(
-                                "try { fetch('http://127.0.0.1:"
-                                        + port
-                                        + "/'); 'no error' } catch (e) { 'caught: ' + e.message }"));
+                run(
+                        "result = 'pending';"
+                                + "fetch('http://127.0.0.1:"
+                                + port
+                                + "/').then("
+                                + "  () => { result = 'unexpected success'; },"
+                                + "  e => { result = 'caught: ' + e.message; });");
         assertTrue(
                 result.startsWith("caught: fetch failed"),
                 "expected 'caught: fetch failed ...' but got '" + result + "'");
     }
 
     @Test
+    public void fetchRelativeUrl() {
+        // A relative URL cannot be sent by the HTTP client. The promise must be rejected (and the
+        // queue left unpinned, so runAllTasks in run() returns) rather than a Java exception
+        // escaping out of the script.
+        String result =
+                run(
+                        "result = 'pending';"
+                                + "fetch('/relative').then("
+                                + "  () => { result = 'unexpected success'; },"
+                                + "  e => { result = 'caught: ' + e.message; });");
+        assertTrue(
+                result.startsWith("caught: fetch: URI with undefined scheme"),
+                "expected 'caught: fetch: URI with undefined scheme ...' but got '" + result + "'");
+    }
+
+    @Test
     public void fetchMissingUrl() {
         String result =
-                String.valueOf(
-                        run("try { fetch(); 'no error' } catch (e) { 'caught: ' + e.message }"));
+                run(
+                        "result = 'pending';"
+                                + "fetch().then("
+                                + "  () => { result = 'unexpected success'; },"
+                                + "  e => { result = 'caught: ' + e.message; });");
         assertTrue(
                 result.startsWith("caught: fetch requires a URL"),
                 "expected 'caught: fetch requires a URL ...' but got '" + result + "'");
