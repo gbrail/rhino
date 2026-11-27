@@ -17,7 +17,6 @@ import org.mozilla.javascript.LambdaConstructor;
 import org.mozilla.javascript.LambdaFunction;
 import org.mozilla.javascript.NativePromise;
 import org.mozilla.javascript.RhinoException;
-import org.mozilla.javascript.ScriptRuntime;
 import org.mozilla.javascript.Scriptable;
 import org.mozilla.javascript.ScriptableObject;
 import org.mozilla.javascript.TaskQueue;
@@ -285,7 +284,7 @@ public class Fetch {
     private static Scriptable newError(Context cx, VarScope scope, String message) {
         // Build a real JavaScript Error object. (ScriptRuntime.constructError would return an
         // EcmaError, which is a Java exception for throwing, not a value to reject with.)
-        //return ScriptRuntime.newBuiltinObject(
+        // return ScriptRuntime.newBuiltinObject(
         //       cx, scope, TopLevel.Builtins.Error, new Object[] {message});
         return cx.newObject(scope, "Error", new Object[] {message});
     }
