@@ -15,6 +15,7 @@ import org.mozilla.javascript.tools.Console;
 public class JLineConsole implements Console {
     private final Terminal terminal;
     private final LineReader reader;
+    private final StringBuilder lineBuffer = new StringBuilder();
 
     public JLineConsole(Terminal t) {
         this.terminal = t;
@@ -54,24 +55,53 @@ public class JLineConsole implements Console {
 
     // JLine only flushes the terminal writer when the terminal is active (during an
     // interactive readLine), so flush explicitly or output is lost in script mode.
+    // Output can also arrive from another thread while the reader is blocked in readLine
+    // (e.g. a timer callback), so buffer it and print it above the prompt being edited
+    // rather than writing into the middle of it.
 
     @Override
-    public void print(String msg) {
-        PrintWriter w = terminal.writer();
-        w.print(msg);
-        w.flush();
+    public synchronized void print(String msg) {
+        if (reader.isReading()) {
+            lineBuffer.append(msg);
+            int newlineIdx;
+            while ((newlineIdx = lineBuffer.indexOf("\n")) != -1) {
+                String line = lineBuffer.substring(0, newlineIdx);
+                if (line.endsWith("\r")) {
+                    line = line.substring(0, line.length() - 1);
+                }
+                lineBuffer.delete(0, newlineIdx + 1);
+                reader.printAbove(line);
+            }
+        } else {
+            PrintWriter w = terminal.writer();
+            w.print(msg);
+            w.flush();
+        }
     }
 
     @Override
-    public void println(String msg) {
-        PrintWriter w = terminal.writer();
-        w.print(msg);
-        writeNewline(w);
+    public synchronized void println(String msg) {
+        if (reader.isReading()) {
+            lineBuffer.append(msg);
+            String full = lineBuffer.toString();
+            lineBuffer.setLength(0);
+            reader.printAbove(full);
+        } else {
+            PrintWriter w = terminal.writer();
+            w.print(msg);
+            writeNewline(w);
+        }
     }
 
     @Override
-    public void println() {
-        writeNewline(terminal.writer());
+    public synchronized void println() {
+        if (reader.isReading()) {
+            String full = lineBuffer.toString();
+            lineBuffer.setLength(0);
+            reader.printAbove(full);
+        } else {
+            writeNewline(terminal.writer());
+        }
     }
 
     /**
@@ -92,8 +122,16 @@ public class JLineConsole implements Console {
     }
 
     @Override
-    public void flush() {
-        terminal.writer().flush();
+    public synchronized void flush() {
+        if (reader.isReading()) {
+            if (lineBuffer.length() > 0) {
+                String full = lineBuffer.toString();
+                lineBuffer.setLength(0);
+                reader.printAbove(full);
+            }
+        } else {
+            terminal.writer().flush();
+        }
     }
 
     @Override
